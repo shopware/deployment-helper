@@ -177,4 +177,30 @@ class ProjectExtensionManagementTest extends TestCase
             'unknown_extension' => [true, ['other'], 'test', false],
         ];
     }
+
+    public function testDefaultUpdateOnReferenceChangeDisabled(): void
+    {
+        self::assertFalse($this->management->shouldUpdateOnReferenceChange());
+    }
+
+    #[DataProvider('provideShouldUpdateOnReferenceChange')]
+    public function testShouldUpdateOnReferenceChange(bool $enabled, bool $updateOnReferenceChange, bool $expected): void
+    {
+        $this->management->enabled = $enabled;
+        $this->management->updateOnReferenceChange = $updateOnReferenceChange;
+
+        self::assertSame($expected, $this->management->shouldUpdateOnReferenceChange());
+    }
+
+    /**
+     * @return array<string, array{bool, bool, bool}>
+     */
+    public static function provideShouldUpdateOnReferenceChange(): array
+    {
+        return [
+            'disabled_management' => [false, true, false],
+            'option_disabled' => [true, false, false],
+            'option_enabled' => [true, true, true],
+        ];
+    }
 }

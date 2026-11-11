@@ -204,8 +204,19 @@ deployment:
 - Remove/deactivate extensions
 - Exclude extensions from updates
 - Force-update specific extensions
+- Update plugins whose installed Composer reference changed (plugins installed from a branch)
 - Per-extension version pinning or overrides
 - Inactive extension handling
+
+Plugins installed from a branch (e.g. `dev-main`) keep the same version string across commits, so `plugin:update` and their migrations would never run. Enable reference tracking to update a plugin whenever its commit changes:
+
+```yaml
+deployment:
+  extension-management:
+    update-on-reference-change: true
+```
+
+The reference is read from the project's `composer.lock`, so it must be deployed with the project; if no plugin has a locked reference, the deployment reports it. Only plugins listed in its `packages` section are tracked: plugins required via `require-dev` or provided through another package's `replace` are not, and apps are not covered. The first deployment with the option enabled updates every already installed plugin with a locked reference once, as no reference has been recorded yet; plugins installed during a deployment are recorded at install and not updated again. Path repositories are only tracked by commit when the plugin directory is its own Git repository.
 
 **Important**: Plugins and apps have separate implementations. Do not assume behavior is identical between them.
 

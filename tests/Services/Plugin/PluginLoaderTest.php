@@ -115,6 +115,79 @@ class PluginLoaderTest extends TestCase
         );
     }
 
+    public function testLoadReadsSourceReferenceFromLock(): void
+    {
+        $fixture = (new PluginFixture())
+            ->plugin('Plugin1', 'plugin/1')
+            ->lockReference('plugin/1', sourceReference: 'abc123')
+            ->write($this->tempDir);
+
+        $plugins = $this->load($fixture)->load(new BufferedOutput());
+
+        static::assertSame('abc123', $plugins->referenceOf('Plugin1'));
+    }
+
+    public function testLoadFallsBackToDistReferenceForPathRepositories(): void
+    {
+        $fixture = (new PluginFixture())
+            ->plugin('Plugin1', 'plugin/1')
+            ->lockReference('plugin/1', distReference: 'def456')
+            ->write($this->tempDir);
+
+        $plugins = $this->load($fixture)->load(new BufferedOutput());
+
+        static::assertSame('def456', $plugins->referenceOf('Plugin1'));
+    }
+
+    public function testLoadPrefersSourceOverDistReference(): void
+    {
+        $fixture = (new PluginFixture())
+            ->plugin('Plugin1', 'plugin/1')
+            ->lockReference('plugin/1', sourceReference: 'abc123', distReference: 'def456')
+            ->write($this->tempDir);
+
+        $plugins = $this->load($fixture)->load(new BufferedOutput());
+
+        static::assertSame('abc123', $plugins->referenceOf('Plugin1'));
+    }
+
+    public function testLoadFallsBackToDistReferenceWhenSourceReferenceIsEmpty(): void
+    {
+        $fixture = (new PluginFixture())
+            ->plugin('Plugin1', 'plugin/1')
+            ->lockReference('plugin/1', sourceReference: '', distReference: 'def456')
+            ->write($this->tempDir);
+
+        $plugins = $this->load($fixture)->load(new BufferedOutput());
+
+        static::assertSame('def456', $plugins->referenceOf('Plugin1'));
+    }
+
+    public function testLoadReturnsNoReferenceForPluginMissingInLock(): void
+    {
+        $fixture = (new PluginFixture())
+            ->plugin('Plugin1', 'plugin/1')
+            ->plugin('Plugin2', 'plugin/2')
+            ->lockReference('plugin/1', sourceReference: 'abc123')
+            ->write($this->tempDir);
+
+        $plugins = $this->load($fixture)->load(new BufferedOutput());
+
+        static::assertNull($plugins->referenceOf('Plugin2'));
+        static::assertSame(['Plugin1' => 'abc123'], $plugins->references());
+    }
+
+    public function testLoadWithoutLockHasNoReferences(): void
+    {
+        $fixture = (new PluginFixture())
+            ->plugin('Plugin1', 'plugin/1')
+            ->write($this->tempDir);
+
+        $plugins = $this->load($fixture)->load(new BufferedOutput());
+
+        static::assertSame([], $plugins->references());
+    }
+
     private function load(PluginFixture $fixture): PluginLoader
     {
         $processHelper = $this->createMock(ProcessHelper::class);

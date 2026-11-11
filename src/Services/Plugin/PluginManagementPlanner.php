@@ -79,11 +79,12 @@ class PluginManagementPlanner
     }
 
     /**
-     * @param list<string> $additionalParameters
+     * @param list<string>          $additionalParameters
+     * @param array<string, string> $deployedReferences   composer reference by plugin name from the previous deployment
      *
      * @return list<ConsoleCommand>
      */
-    public function planUpdate(PluginCollection $plugins, array $additionalParameters): array
+    public function planUpdate(PluginCollection $plugins, array $additionalParameters, array $deployedReferences = []): array
     {
         $commands = [];
 
@@ -93,6 +94,12 @@ class PluginManagementPlanner
             }
 
             if ($this->configuration->extensionManagement->shouldExtensionBeForceUpdated($plugin['name'])) {
+                $commands[] = new UpdatePlugin($plugin['name'], $additionalParameters);
+
+                continue;
+            }
+
+            if ($this->hasReferenceChanged($plugin['name'], $plugins, $deployedReferences)) {
                 $commands[] = new UpdatePlugin($plugin['name'], $additionalParameters);
 
                 continue;
@@ -148,6 +155,27 @@ class PluginManagementPlanner
         }
 
         return $commands;
+    }
+
+    /**
+     * A plugin without a previously deployed reference counts as changed, so enabling the option
+     * never skips migrations that shipped before the first tracked deployment.
+     *
+     * @param array<string, string> $deployedReferences
+     */
+    private function hasReferenceChanged(string $pluginName, PluginCollection $plugins, array $deployedReferences): bool
+    {
+        if (!$this->configuration->extensionManagement->shouldUpdateOnReferenceChange()) {
+            return false;
+        }
+
+        $currentReference = $plugins->referenceOf($pluginName);
+
+        if ($currentReference === null) {
+            return false;
+        }
+
+        return ($deployedReferences[$pluginName] ?? null) !== $currentReference;
     }
 
     /**

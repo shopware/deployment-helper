@@ -26,6 +26,11 @@ final class PluginFixture
      */
     private array $replaces = [];
 
+    /**
+     * @var array<string, array{source?: array{reference: string}, dist?: array{reference: string}}>
+     */
+    private array $references = [];
+
     private ?string $dir = null;
 
     private readonly Filesystem $filesystem;
@@ -70,6 +75,27 @@ final class PluginFixture
     }
 
     /**
+     * Adds the installed source and/or dist reference of a package to the generated project
+     * composer.lock, as Composer records them for VCS (source) and path (dist) repositories.
+     */
+    public function lockReference(string $package, ?string $sourceReference = null, ?string $distReference = null): self
+    {
+        $references = [];
+
+        if ($sourceReference !== null) {
+            $references['source'] = ['reference' => $sourceReference];
+        }
+
+        if ($distReference !== null) {
+            $references['dist'] = ['reference' => $distReference];
+        }
+
+        $this->references[$package] = $references;
+
+        return $this;
+    }
+
+    /**
      * Writes the fixture to a temporary directory and returns this instance for fluent access to
      * {@see dir()} and {@see pluginListJson()}.
      */
@@ -90,16 +116,20 @@ final class PluginFixture
             );
         }
 
-        if ($this->replaces !== []) {
-            $packages = [];
+        $packages = [];
 
-            foreach ($this->replaces as $package => $replaced) {
-                $packages[] = ['name' => $package, 'replace' => array_fill_keys($replaced, 'self.version')];
-            }
+        foreach ($this->replaces as $package => $replaced) {
+            $packages[$package] = ['name' => $package, 'replace' => array_fill_keys($replaced, 'self.version')];
+        }
 
+        foreach ($this->references as $package => $references) {
+            $packages[$package] = ['name' => $package, ...($packages[$package] ?? []), ...$references];
+        }
+
+        if ($packages !== []) {
             $this->filesystem->dumpFile(
                 Path::join($tempDir, 'composer.lock'),
-                (string) json_encode(['packages' => $packages], \JSON_THROW_ON_ERROR | \JSON_PRETTY_PRINT),
+                (string) json_encode(['packages' => array_values($packages)], \JSON_THROW_ON_ERROR | \JSON_PRETTY_PRINT),
             );
         }
 
