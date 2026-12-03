@@ -246,6 +246,10 @@ class ConfigFactory
             }
         }
 
+        if (isset($config['update-on-reference-change']) && \is_bool($config['update-on-reference-change'])) {
+            $extensionManagement->updateOnReferenceChange = $config['update-on-reference-change'];
+        }
+
         if (isset($config['overrides']) && \is_array($config['overrides'])) {
             foreach ($config['overrides'] as $extension => $override) {
                 if (isset($override['state']) && \is_string($override['state']) && \in_array($override['state'], ProjectExtensionManagement::ALLOWED_STATES, true)) {

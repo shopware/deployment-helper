@@ -9,9 +9,11 @@ use PHPUnit\Framework\TestCase;
 use Shopware\Deployment\Config\ProjectConfiguration;
 use Shopware\Deployment\Config\ProjectExtensionManagement;
 use Shopware\Deployment\Helper\ProcessHelper;
+use Shopware\Deployment\Services\Plugin\DeployedPluginReferences;
 use Shopware\Deployment\Services\Plugin\PluginHelper;
 use Shopware\Deployment\Services\Plugin\PluginLoader;
 use Shopware\Deployment\Services\Plugin\PluginManagementPlanner;
+use Shopware\Deployment\Services\SystemConfigHelper;
 use Shopware\Deployment\Struct\Command\ActivatePlugin;
 use Shopware\Deployment\Struct\Command\DeactivatePlugin;
 use Shopware\Deployment\Struct\Command\InstallPlugins;
@@ -89,6 +91,118 @@ class PluginHelperTest extends TestCase
         self::assertSame([['plugin:update', 'TestPlugin', '--skip-asset-build']], $commands);
     }
 
+    public function testUpdateOnReferenceChangeRemembersReferencesAfterUpdating(): void
+    {
+        $configuration = new ProjectConfiguration();
+        $configuration->extensionManagement->updateOnReferenceChange = true;
+
+        $plugins = $this->collection([$this->getPlugin()], references: ['TestPlugin' => 'new-commit']);
+
+        $deployedPluginReferences = $this->createMock(DeployedPluginReferences::class);
+        $deployedPluginReferences->method('load')->willReturn(['TestPlugin' => 'old-commit']);
+        $deployedPluginReferences->expects($this->once())->method('rememberDeployed')->with($plugins);
+
+        $commands = $this->captureWithCollection(
+            static fn (PluginHelper $helper, BufferedOutput $output) => $helper->updatePlugins($output),
+            $plugins,
+            $configuration,
+            $deployedPluginReferences,
+        );
+
+        self::assertSame([['plugin:update', 'TestPlugin']], $commands);
+    }
+
+    public function testInstallRemembersReferencesOfInstalledPluginsOnly(): void
+    {
+        $configuration = new ProjectConfiguration();
+        $configuration->extensionManagement->overrides['BatchA'] = ['state' => ProjectExtensionManagement::LIFECYCLE_STATE_INSTALLED];
+
+        $plugins = $this->collection(
+            [
+                $this->getPlugin(name: 'BatchA', active: false, installedAt: null),
+                $this->getPlugin(name: 'NewActivePlugin', active: false, installedAt: null),
+                $this->getPlugin(name: 'InstalledInactive', active: false),
+            ],
+            references: ['BatchA' => 'a', 'NewActivePlugin' => 'b', 'InstalledInactive' => 'c'],
+        );
+
+        $deployedPluginReferences = $this->createMock(DeployedPluginReferences::class);
+        $deployedPluginReferences->expects($this->once())
+            ->method('rememberInstalled')
+            ->with($plugins, ['BatchA', 'NewActivePlugin']);
+
+        $commands = $this->captureWithCollection(
+            static fn (PluginHelper $helper, BufferedOutput $output) => $helper->installPlugins($output),
+            $plugins,
+            $configuration,
+            $deployedPluginReferences,
+        );
+
+        self::assertSame([
+            ['plugin:install', 'BatchA'],
+            ['plugin:install', 'NewActivePlugin', '--activate'],
+            ['plugin:activate', 'InstalledInactive'],
+        ], $commands);
+    }
+
+    public function testFailedUpdateDoesNotRememberReferences(): void
+    {
+        $configuration = new ProjectConfiguration();
+        $configuration->extensionManagement->updateOnReferenceChange = true;
+
+        $deployedPluginReferences = $this->createMock(DeployedPluginReferences::class);
+        $deployedPluginReferences->method('load')->willReturn([]);
+        $deployedPluginReferences->expects($this->never())->method('rememberDeployed');
+
+        $processHelper = $this->createMock(ProcessHelper::class);
+        $processHelper->method('console')->willThrowException(new \RuntimeException('Execution of plugin:update TestPlugin failed'));
+
+        $loader = $this->createMock(PluginLoader::class);
+        $loader->method('load')->willReturn($this->collection([$this->getPlugin()], references: ['TestPlugin' => 'new-commit']));
+
+        $helper = new PluginHelper($loader, $processHelper, new PluginManagementPlanner($configuration), $deployedPluginReferences);
+
+        $this->expectException(\RuntimeException::class);
+
+        $helper->updatePlugins(new BufferedOutput());
+    }
+
+    public function testReferenceTrackingAcrossDeployments(): void
+    {
+        $configuration = new ProjectConfiguration();
+        $configuration->extensionManagement->updateOnReferenceChange = true;
+        $deployedPluginReferences = new DeployedPluginReferences($this->inMemorySystemConfig(), $configuration);
+
+        $deploy = fn (PluginCollection $plugins): array => $this->captureWithCollection(
+            static function (PluginHelper $helper, BufferedOutput $output): void {
+                $helper->installPlugins($output);
+                $helper->updatePlugins($output);
+            },
+            $plugins,
+            $configuration,
+            $deployedPluginReferences,
+        );
+
+        self::assertSame(
+            [['plugin:install', 'NewPlugin', '--activate'], ['plugin:update', 'ExistingPlugin']],
+            $deploy($this->collection(
+                [$this->getPlugin(name: 'ExistingPlugin'), $this->getPlugin(name: 'NewPlugin', active: false, installedAt: null)],
+                references: ['ExistingPlugin' => 'existing-1', 'NewPlugin' => 'new-1'],
+            )),
+        );
+
+        $installedPlugins = [$this->getPlugin(name: 'ExistingPlugin'), $this->getPlugin(name: 'NewPlugin')];
+
+        self::assertSame([], $deploy($this->collection($installedPlugins, references: ['ExistingPlugin' => 'existing-1', 'NewPlugin' => 'new-1'])));
+
+        self::assertSame(
+            [['plugin:update', 'NewPlugin']],
+            $deploy($this->collection($installedPlugins, references: ['ExistingPlugin' => 'existing-1', 'NewPlugin' => 'new-2'])),
+        );
+
+        self::assertSame([], $deploy($this->collection($installedPlugins, references: ['ExistingPlugin' => 'existing-1', 'NewPlugin' => 'new-2'])));
+    }
+
     public function testDeactivateExecutesPlannedCommands(): void
     {
         $configuration = new ProjectConfiguration();
@@ -128,6 +242,21 @@ class PluginHelperTest extends TestCase
      */
     private function capture(callable $action, array $plugins, array $pluginNamesWithDependencies, ProjectConfiguration $configuration): array
     {
+        return $this->captureWithCollection(
+            $action,
+            $this->collection($plugins, $pluginNamesWithDependencies),
+            $configuration,
+            $this->createMock(DeployedPluginReferences::class),
+        );
+    }
+
+    /**
+     * @param callable(PluginHelper, BufferedOutput): void $action
+     *
+     * @return list<list<string>>
+     */
+    private function captureWithCollection(callable $action, PluginCollection $plugins, ProjectConfiguration $configuration, DeployedPluginReferences $deployedPluginReferences): array
+    {
         /** @var list<list<string>> $captured */
         $captured = [];
 
@@ -137,20 +266,37 @@ class PluginHelperTest extends TestCase
         });
 
         $loader = $this->createMock(PluginLoader::class);
-        $loader->method('load')->willReturn($this->collection($plugins, $pluginNamesWithDependencies));
+        $loader->method('load')->willReturn($plugins);
 
-        $helper = new PluginHelper($loader, $processHelper, new PluginManagementPlanner($configuration));
+        $helper = new PluginHelper($loader, $processHelper, new PluginManagementPlanner($configuration), $deployedPluginReferences);
 
         $action($helper, new BufferedOutput());
 
         return $captured;
     }
 
+    private function inMemorySystemConfig(): SystemConfigHelper
+    {
+        /** @var array<string, string> $values */
+        $values = [];
+
+        $systemConfigHelper = $this->createMock(SystemConfigHelper::class);
+        $systemConfigHelper->method('get')->willReturnCallback(static function (string $key) use (&$values): ?string {
+            return $values[$key] ?? null;
+        });
+        $systemConfigHelper->method('set')->willReturnCallback(static function (string $key, string $value) use (&$values): void {
+            $values[$key] = $value;
+        });
+
+        return $systemConfigHelper;
+    }
+
     /**
      * @param list<array{name: string, composerName: string, path: string, installedAt: string|null, version: string, upgradeVersion: string|null, active: bool}> $plugins
      * @param list<string>                                                                                                                                        $pluginNamesWithDependencies
+     * @param array<string, string>                                                                                                                               $references
      */
-    private function collection(array $plugins, array $pluginNamesWithDependencies = []): PluginCollection
+    private function collection(array $plugins, array $pluginNamesWithDependencies = [], array $references = []): PluginCollection
     {
         $pluginsByName = [];
         $pluginsWithDependencies = [];
@@ -163,7 +309,7 @@ class PluginHelperTest extends TestCase
             }
         }
 
-        return new PluginCollection($pluginsByName, $pluginsWithDependencies);
+        return new PluginCollection($pluginsByName, $pluginsWithDependencies, $references);
     }
 
     /**

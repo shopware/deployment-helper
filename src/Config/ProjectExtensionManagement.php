@@ -25,6 +25,8 @@ class ProjectExtensionManagement
      */
     public array $forceUpdates = [];
 
+    public bool $updateOnReferenceChange = false;
+
     /**
      * The following extensions should be inactive.
      *
@@ -50,6 +52,11 @@ class ProjectExtensionManagement
         }
 
         return \in_array($name, $this->forceUpdates, true);
+    }
+
+    public function shouldUpdateOnReferenceChange(): bool
+    {
+        return $this->enabled && $this->updateOnReferenceChange;
     }
 
     public function canExtensionBeActivated(string $name): bool
