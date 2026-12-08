@@ -183,6 +183,7 @@ Runtime:
 - `SHOPWARE_DEPLOYMENT_TIMEOUT` (seconds, or `null` to disable)
 - `SHOPWARE_DEPLOYMENT_FORCE_REINSTALL` (only when understood)
 - `SHOPWARE_DEPLOYMENT_SKIP_ASSETS_INSTALL` (`1` to skip asset installation)
+- `SHOPWARE_DEPLOYMENT_DEACTIVATE_MISSING_APPS` (`1` to deactivate active apps that are missing from the project, e.g. when deploying with a customer database snapshot; same as `extension-management.deactivate-missing-apps: true`)
 
 Store account (needed to install/update paid Store extensions via `extension-management`):
 - `SHOPWARE_STORE_ACCOUNT_EMAIL`, `SHOPWARE_STORE_ACCOUNT_PASSWORD` — used to refresh the Store account on deploy; without them Store account login is skipped. Store account credentials come from these env vars, not from config.

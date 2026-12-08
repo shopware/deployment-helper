@@ -32,6 +32,11 @@ class ProjectExtensionManagement
      */
     public array $overrides = [];
 
+    /**
+     * Deactivate apps that are active in the database but cannot be found in the project (e.g. private apps in a customer database snapshot).
+     */
+    public bool $deactivateMissingApps = false;
+
     public function canExtensionBeInstalled(string $name): bool
     {
         if (!$this->enabled) {

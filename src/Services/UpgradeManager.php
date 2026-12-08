@@ -85,6 +85,9 @@ class UpgradeManager
 
         $this->processHelper->console(['plugin:refresh']);
 
+        // Must run before theme:refresh, which fails when an active app's source is missing
+        $this->appHelper->deactivateMissingApps($output);
+
         if ($this->state->isStorefrontInstalled()) {
             $this->processHelper->console(['theme:refresh']);
         }

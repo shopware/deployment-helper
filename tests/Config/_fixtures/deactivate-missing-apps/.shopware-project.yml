@@ -1,0 +1,3 @@
+deployment:
+  extension-management:
+    deactivate-missing-apps: true

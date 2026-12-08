@@ -246,6 +246,10 @@ class ConfigFactory
             }
         }
 
+        if (isset($config['deactivate-missing-apps']) && \is_bool($config['deactivate-missing-apps'])) {
+            $extensionManagement->deactivateMissingApps = $config['deactivate-missing-apps'];
+        }
+
         if (isset($config['overrides']) && \is_array($config['overrides'])) {
             foreach ($config['overrides'] as $extension => $override) {
                 if (isset($override['state']) && \is_string($override['state']) && \in_array($override['state'], ProjectExtensionManagement::ALLOWED_STATES, true)) {
@@ -283,6 +287,10 @@ class ConfigFactory
 
         if (EnvironmentHelper::getVariable('SHOPWARE_DEPLOYMENT_SKIP_ASSETS_INSTALL') === '1') {
             $config->skipAssetsInstall = true;
+        }
+
+        if (EnvironmentHelper::getVariable('SHOPWARE_DEPLOYMENT_DEACTIVATE_MISSING_APPS') === '1') {
+            $config->extensionManagement->deactivateMissingApps = true;
         }
 
         $themeCompileWorkers = EnvironmentHelper::getVariable('SHOPWARE_DEPLOYMENT_THEME_COMPILE_WORKERS');

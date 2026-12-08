@@ -117,6 +117,25 @@ class ConfigFactoryTest extends TestCase
         static::assertTrue($config->skipAssetsInstall);
     }
 
+    public function testDeactivateMissingAppsDisabledByDefault(): void
+    {
+        $config = ConfigFactory::create(__DIR__, $this->createMockApplication());
+        static::assertFalse($config->extensionManagement->deactivateMissingApps);
+    }
+
+    public function testExistingConfigWithDeactivateMissingApps(): void
+    {
+        $config = ConfigFactory::create(__DIR__ . '/_fixtures/deactivate-missing-apps', $this->createMockApplication());
+        static::assertTrue($config->extensionManagement->deactivateMissingApps);
+    }
+
+    #[Env('SHOPWARE_DEPLOYMENT_DEACTIVATE_MISSING_APPS', '1')]
+    public function testDeactivateMissingAppsEnvVar(): void
+    {
+        $config = ConfigFactory::create(__DIR__, $this->createMockApplication());
+        static::assertTrue($config->extensionManagement->deactivateMissingApps);
+    }
+
     public function testExistingConfigWithThemeCompile(): void
     {
         $config = ConfigFactory::create(__DIR__ . '/_fixtures/theme-compile', $this->createMockApplication());

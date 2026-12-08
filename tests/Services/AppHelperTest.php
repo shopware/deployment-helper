@@ -13,6 +13,8 @@ use Shopware\Deployment\Config\ProjectExtensionManagement;
 use Shopware\Deployment\Helper\ProcessHelper;
 use Shopware\Deployment\Services\AppHelper;
 use Shopware\Deployment\Services\AppLoader;
+use Shopware\Deployment\Services\ShopwareState;
+use Symfony\Component\Console\Output\BufferedOutput;
 
 #[CoversClass(AppHelper::class)]
 class AppHelperTest extends TestCase
@@ -32,6 +34,7 @@ class AppHelperTest extends TestCase
             $processHelper,
             $this->createMock(Connection::class),
             $config,
+            $this->createShopwareState(),
         );
 
         $appHelper->installApps();
@@ -52,6 +55,7 @@ class AppHelperTest extends TestCase
             $processHelper,
             $this->createMock(Connection::class),
             $config,
+            $this->createShopwareState(),
         );
 
         $appHelper->installApps();
@@ -79,6 +83,7 @@ class AppHelperTest extends TestCase
             $processHelper,
             $connection,
             $config,
+            $this->createShopwareState(),
         );
 
         $appHelper->installApps();
@@ -99,6 +104,7 @@ class AppHelperTest extends TestCase
             $processHelper,
             $this->createMock(Connection::class),
             $config,
+            $this->createShopwareState(),
         );
 
         $appHelper->updateApps();
@@ -118,6 +124,7 @@ class AppHelperTest extends TestCase
             $processHelper,
             $this->createMock(Connection::class),
             $config,
+            $this->createShopwareState(),
         );
 
         $appHelper->updateApps();
@@ -144,6 +151,7 @@ class AppHelperTest extends TestCase
             $processHelper,
             $connection,
             $config,
+            $this->createShopwareState(),
         );
 
         $appHelper->updateApps();
@@ -173,6 +181,7 @@ class AppHelperTest extends TestCase
             $processHelper,
             $connection,
             $config,
+            $this->createShopwareState(),
         );
 
         $appHelper->updateApps();
@@ -200,6 +209,7 @@ class AppHelperTest extends TestCase
             $processHelper,
             $connection,
             $config,
+            $this->createShopwareState(),
         );
 
         $appHelper->updateApps();
@@ -227,6 +237,7 @@ class AppHelperTest extends TestCase
             $processHelper,
             $connection,
             $config,
+            $this->createShopwareState(),
         );
 
         $appHelper->updateApps();
@@ -255,6 +266,7 @@ class AppHelperTest extends TestCase
             $processHelper,
             $connection,
             $config,
+            $this->createShopwareState(),
         );
 
         $appHelper->deactivateApps();
@@ -282,6 +294,7 @@ class AppHelperTest extends TestCase
             $processHelper,
             $connection,
             $config,
+            $this->createShopwareState(),
         );
 
         $appHelper->deactivateApps();
@@ -308,6 +321,7 @@ class AppHelperTest extends TestCase
             $processHelper,
             $connection,
             $config,
+            $this->createShopwareState(),
         );
 
         $appHelper->deactivateApps();
@@ -336,6 +350,7 @@ class AppHelperTest extends TestCase
             $processHelper,
             $connection,
             $config,
+            $this->createShopwareState(),
         );
 
         $appHelper->removeApps();
@@ -362,9 +377,181 @@ class AppHelperTest extends TestCase
             $processHelper,
             $connection,
             $config,
+            $this->createShopwareState(),
         );
 
         $appHelper->removeApps();
+    }
+
+    public function testDeactivateMissingAppsDisabledByDefault(): void
+    {
+        $processHelper = $this->createMock(ProcessHelper::class);
+        $processHelper->expects($this->never())->method('console');
+
+        $connection = $this->createMock(Connection::class);
+        $connection->expects($this->never())->method('fetchAllAssociative');
+        $connection->expects($this->never())->method('executeStatement');
+
+        $appHelper = new AppHelper($this->createAppLoader(), $processHelper, $connection, new ProjectConfiguration(), $this->createShopwareState());
+
+        $appHelper->deactivateMissingApps(new BufferedOutput());
+    }
+
+    public function testDeactivateMissingAppsDeactivatesInDatabaseWithoutConsole(): void
+    {
+        $config = new ProjectConfiguration();
+        $config->extensionManagement->deactivateMissingApps = true;
+
+        $processHelper = $this->createMock(ProcessHelper::class);
+        $processHelper->expects($this->never())->method('console');
+
+        $connection = $this->createTransactionalConnection();
+        $connection
+            ->method('fetchAllAssociative')
+            ->willReturn([
+                ['id' => 'test-app-id', 'name' => 'TestApp', 'active' => '1'],
+                ['id' => 'private-app-id', 'name' => 'PrivateApp', 'active' => '1'],
+                ['id' => 'inactive-app-id', 'name' => 'InactivePrivateApp', 'active' => '0'],
+            ]);
+        $connection->method('fetchOne')->willReturn(false);
+
+        $statements = [];
+        $connection
+            ->method('executeStatement')
+            ->willReturnCallback(static function (string $sql, array $params) use (&$statements): int {
+                $statements[] = [$sql, $params];
+
+                return 1;
+            });
+
+        $output = new BufferedOutput();
+        $appHelper = new AppHelper($this->createAppLoader(), $processHelper, $connection, $config, $this->createShopwareState());
+        $appHelper->deactivateMissingApps($output);
+
+        static::assertSame([
+            ['UPDATE app SET active = 0 WHERE id = :id', ['id' => 'private-app-id']],
+        ], $statements);
+        static::assertStringContainsString('App "PrivateApp" is active but could not be found in the project, deactivating it', $output->fetch());
+    }
+
+    public function testDeactivateMissingAppsSkipsThemeHandlingWithoutStorefront(): void
+    {
+        $config = new ProjectConfiguration();
+        $config->extensionManagement->deactivateMissingApps = true;
+
+        $connection = $this->createTransactionalConnection();
+        $connection->method('fetchAllAssociative')->willReturn([['id' => 'private-app-id', 'name' => 'PrivateApp', 'active' => 1]]);
+        $connection->expects($this->never())->method('fetchOne');
+        $connection->expects($this->once())->method('executeStatement')->with('UPDATE app SET active = 0 WHERE id = :id', ['id' => 'private-app-id']);
+
+        $appHelper = new AppHelper($this->createAppLoader(), $this->createMock(ProcessHelper::class), $connection, $config, $this->createShopwareState(false));
+        $appHelper->deactivateMissingApps(new BufferedOutput());
+    }
+
+    public function testDeactivateMissingThemeAppReassignsSalesChannelsToDefaultTheme(): void
+    {
+        $config = new ProjectConfiguration();
+        $config->extensionManagement->deactivateMissingApps = true;
+
+        $connection = $this->createTransactionalConnection();
+        $connection->method('fetchAllAssociative')->willReturn([['id' => 'theme-app-id', 'name' => 'ThemeApp', 'active' => 1]]);
+        $connection
+            ->method('fetchOne')
+            ->willReturnCallback(static fn (string $sql, array $params): string|false => match ($params['name']) {
+                'ThemeApp' => 'app-theme-id',
+                'Storefront' => 'storefront-theme-id',
+                default => false,
+            });
+        $connection
+            ->method('fetchFirstColumn')
+            ->with('SELECT id FROM theme WHERE parent_theme_id = :id', ['id' => 'app-theme-id'])
+            ->willReturn(['child-theme-id']);
+
+        $statements = [];
+        $connection
+            ->method('executeStatement')
+            ->willReturnCallback(static function (string $sql, array $params) use (&$statements): int {
+                $statements[] = [$sql, $params];
+
+                return 1;
+            });
+
+        $output = new BufferedOutput();
+        $appHelper = new AppHelper($this->createAppLoader(), $this->createMock(ProcessHelper::class), $connection, $config, $this->createShopwareState());
+        $appHelper->deactivateMissingApps($output);
+
+        static::assertSame([
+            ['UPDATE app SET active = 0 WHERE id = :id', ['id' => 'theme-app-id']],
+            ['UPDATE theme_sales_channel SET theme_id = :defaultThemeId WHERE theme_id = :themeId', ['defaultThemeId' => 'storefront-theme-id', 'themeId' => 'app-theme-id']],
+            ['UPDATE theme_sales_channel SET theme_id = :defaultThemeId WHERE theme_id = :themeId', ['defaultThemeId' => 'storefront-theme-id', 'themeId' => 'child-theme-id']],
+            ['UPDATE theme SET active = 0 WHERE id = :id', ['id' => 'app-theme-id']],
+        ], $statements);
+        static::assertStringContainsString('Reassigned 2 sales channel(s) from theme "ThemeApp" to the default theme "Storefront"', $output->fetch());
+    }
+
+    public function testDeactivateMissingThemeAppFailsWithoutDefaultTheme(): void
+    {
+        $config = new ProjectConfiguration();
+        $config->extensionManagement->deactivateMissingApps = true;
+
+        $connection = $this->createTransactionalConnection();
+        $connection->method('fetchAllAssociative')->willReturn([['id' => 'theme-app-id', 'name' => 'ThemeApp', 'active' => 1]]);
+        $connection
+            ->method('fetchOne')
+            ->willReturnCallback(static fn (string $sql, array $params): string|false => $params['name'] === 'ThemeApp' ? 'app-theme-id' : false);
+
+        $appHelper = new AppHelper($this->createAppLoader(), $this->createMock(ProcessHelper::class), $connection, $config, $this->createShopwareState());
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Cannot deactivate theme app "ThemeApp": default theme "Storefront" not found');
+
+        $appHelper->deactivateMissingApps(new BufferedOutput());
+    }
+
+    public function testDeactivateMissingAppsRespectsIgnoredApps(): void
+    {
+        $config = new ProjectConfiguration();
+        $config->extensionManagement->deactivateMissingApps = true;
+        $config->extensionManagement->overrides['PrivateApp'] = ['state' => ProjectExtensionManagement::LIFECYCLE_STATE_IGNORE];
+
+        $connection = $this->createTransactionalConnection();
+        $connection->method('fetchAllAssociative')->willReturn([['id' => 'private-app-id', 'name' => 'PrivateApp', 'active' => 1]]);
+        $connection->expects($this->never())->method('executeStatement');
+
+        $appHelper = new AppHelper($this->createAppLoader(), $this->createMock(ProcessHelper::class), $connection, $config, $this->createShopwareState());
+        $appHelper->deactivateMissingApps(new BufferedOutput());
+    }
+
+    public function testDeactivateMissingAppsManagementDisabled(): void
+    {
+        $config = new ProjectConfiguration();
+        $config->extensionManagement->enabled = false;
+        $config->extensionManagement->deactivateMissingApps = true;
+
+        $connection = $this->createTransactionalConnection();
+        $connection->method('fetchAllAssociative')->willReturn([['id' => 'private-app-id', 'name' => 'PrivateApp', 'active' => 1]]);
+        $connection->expects($this->never())->method('executeStatement');
+
+        $appHelper = new AppHelper($this->createAppLoader(), $this->createMock(ProcessHelper::class), $connection, $config, $this->createShopwareState());
+        $appHelper->deactivateMissingApps(new BufferedOutput());
+    }
+
+    private function createTransactionalConnection(): Connection&MockObject
+    {
+        $connection = $this->createMock(Connection::class);
+        $connection
+            ->method('transactional')
+            ->willReturnCallback(static fn (\Closure $func): mixed => $func($connection));
+
+        return $connection;
+    }
+
+    private function createShopwareState(bool $storefrontInstalled = true): ShopwareState&MockObject
+    {
+        $state = $this->createMock(ShopwareState::class);
+        $state->method('isStorefrontInstalled')->willReturn($storefrontInstalled);
+
+        return $state;
     }
 
     public function createAppLoader(?string $version = '1.0.0'): AppLoader&MockObject

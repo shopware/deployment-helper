@@ -111,6 +111,7 @@ class InstallationManager
         $this->pluginHelper->deactivatePlugins($output, $configuration->skipAssetsInstall);
         $this->pluginHelper->removePlugins($output, $configuration->skipAssetsInstall);
 
+        $this->appHelper->deactivateMissingApps($output);
         $this->appHelper->installApps();
         $this->appHelper->updateApps();
         $this->appHelper->deactivateApps();

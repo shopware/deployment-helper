@@ -54,6 +54,51 @@ class UpgradeManagerTest extends TestCase
         $manager->run(new RunConfiguration(), $this->createMock(OutputInterface::class));
     }
 
+    public function testDeactivateMissingAppsRunsBeforeThemeRefresh(): void
+    {
+        $calls = [];
+
+        $state = $this->createMock(ShopwareState::class);
+        $state->method('isStorefrontInstalled')->willReturn(true);
+
+        $processHelper = $this->createMock(ProcessHelper::class);
+        $processHelper
+            ->method('console')
+            ->willReturnCallback(static function (array $command) use (&$calls): void {
+                $calls[] = implode(' ', $command);
+            });
+
+        $appHelper = $this->createMock(AppHelper::class);
+        $appHelper
+            ->expects($this->once())
+            ->method('deactivateMissingApps')
+            ->willReturnCallback(static function () use (&$calls): void {
+                $calls[] = 'deactivateMissingApps';
+            });
+
+        $manager = new UpgradeManager(
+            $state,
+            $processHelper,
+            $this->createMock(PluginHelper::class),
+            $appHelper,
+            $this->createMock(HookExecutor::class),
+            $this->createMock(OneTimeTasks::class),
+            new ProjectConfiguration(),
+            $this->createMock(AccountService::class),
+            $this->createMock(TrackingService::class),
+        );
+
+        $manager->run(new RunConfiguration(), $this->createMock(OutputInterface::class));
+
+        $deactivateIndex = array_search('deactivateMissingApps', $calls, true);
+        $themeRefreshIndex = array_search('theme:refresh', $calls, true);
+
+        static::assertIsInt($deactivateIndex);
+        static::assertIsInt($themeRefreshIndex);
+        static::assertLessThan($themeRefreshIndex, $deactivateIndex);
+        static::assertGreaterThan(array_search('plugin:refresh', $calls, true), $deactivateIndex);
+    }
+
     public function testRunDoesNotIndexOpenSearch(): void
     {
         $keys = ['SHOPWARE_ES_INDEXING_ENABLED', 'OPENSEARCH_URL', 'ADMIN_OPENSEARCH_URL'];
