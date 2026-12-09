@@ -77,8 +77,9 @@ class AppHelper
             throw new \RuntimeException(\sprintf('Cannot deactivate theme app "%s": default theme "%s" not found', $appName, self::DEFAULT_THEME));
         }
 
-        // Sales channels using the app theme or a child theme of it, need to fall back to the default theme, otherwise theme:compile fails
-        $themeIds = [$themeId, ...$this->connection->fetchFirstColumn('SELECT id FROM theme WHERE parent_theme_id = :id', ['id' => $themeId])];
+        // Sales channels using the app theme or any (nested) child theme of it need to fall back to the default theme,
+        // otherwise theme:compile fails. The themes are deactivated as well, like Shopware's changeThemeActive does.
+        $themeIds = $this->getThemeWithDescendantIds($themeId);
 
         $reassigned = 0;
         foreach ($themeIds as $id) {
@@ -88,11 +89,39 @@ class AppHelper
             );
         }
 
-        $this->connection->executeStatement('UPDATE theme SET active = 0 WHERE id = :id', ['id' => $themeId]);
+        foreach ($themeIds as $id) {
+            $this->connection->executeStatement('UPDATE theme SET active = 0 WHERE id = :id', ['id' => $id]);
+        }
 
         if ($reassigned > 0) {
             $output->writeln(\sprintf('Reassigned %d sales channel(s) from theme "%s" to the default theme "%s"', $reassigned, $appName, self::DEFAULT_THEME));
         }
+    }
+
+    /**
+     * @return list<string> the given theme id followed by the ids of all its descendant themes
+     */
+    private function getThemeWithDescendantIds(string $themeId): array
+    {
+        $themeIds = [$themeId];
+        $seen = [$themeId => true];
+
+        // Walk the tree level by level; the seen-guard protects against cyclic parent relations in broken data
+        for ($i = 0; $i < \count($themeIds); ++$i) {
+            /** @var list<string> $childIds */
+            $childIds = $this->connection->fetchFirstColumn('SELECT id FROM theme WHERE parent_theme_id = :id', ['id' => $themeIds[$i]]);
+
+            foreach ($childIds as $childId) {
+                if (isset($seen[$childId])) {
+                    continue;
+                }
+
+                $seen[$childId] = true;
+                $themeIds[] = $childId;
+            }
+        }
+
+        return $themeIds;
     }
 
     /**

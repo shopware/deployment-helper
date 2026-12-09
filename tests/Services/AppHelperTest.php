@@ -385,16 +385,34 @@ class AppHelperTest extends TestCase
 
     public function testDeactivateMissingAppsDisabledByDefault(): void
     {
+        static::assertFalse((new ProjectConfiguration())->extensionManagement->deactivateMissingApps);
+    }
+
+    public function testDeactivateMissingAppsIsNoOpWhenFlagIsOff(): void
+    {
+        $config = new ProjectConfiguration();
+        $config->extensionManagement->deactivateMissingApps = false;
+
+        $appLoader = $this->createMock(AppLoader::class);
+        $appLoader->expects($this->never())->method('all');
+
         $processHelper = $this->createMock(ProcessHelper::class);
         $processHelper->expects($this->never())->method('console');
 
         $connection = $this->createMock(Connection::class);
         $connection->expects($this->never())->method('fetchAllAssociative');
+        $connection->expects($this->never())->method('fetchOne');
         $connection->expects($this->never())->method('executeStatement');
+        $connection->expects($this->never())->method('transactional');
 
-        $appHelper = new AppHelper($this->createAppLoader(), $processHelper, $connection, new ProjectConfiguration(), $this->createShopwareState());
+        $state = $this->createMock(ShopwareState::class);
+        $state->expects($this->never())->method('isStorefrontInstalled');
 
-        $appHelper->deactivateMissingApps(new BufferedOutput());
+        $output = new BufferedOutput();
+        $appHelper = new AppHelper($appLoader, $processHelper, $connection, $config, $state);
+        $appHelper->deactivateMissingApps($output);
+
+        static::assertSame('', $output->fetch());
     }
 
     public function testDeactivateMissingAppsDeactivatesInDatabaseWithoutConsole(): void
@@ -464,8 +482,7 @@ class AppHelperTest extends TestCase
             });
         $connection
             ->method('fetchFirstColumn')
-            ->with('SELECT id FROM theme WHERE parent_theme_id = :id', ['id' => 'app-theme-id'])
-            ->willReturn(['child-theme-id']);
+            ->willReturnCallback(static fn (string $sql, array $params): array => $params['id'] === 'app-theme-id' ? ['child-theme-id'] : []);
 
         $statements = [];
         $connection
@@ -485,8 +502,70 @@ class AppHelperTest extends TestCase
             ['UPDATE theme_sales_channel SET theme_id = :defaultThemeId WHERE theme_id = :themeId', ['defaultThemeId' => 'storefront-theme-id', 'themeId' => 'app-theme-id']],
             ['UPDATE theme_sales_channel SET theme_id = :defaultThemeId WHERE theme_id = :themeId', ['defaultThemeId' => 'storefront-theme-id', 'themeId' => 'child-theme-id']],
             ['UPDATE theme SET active = 0 WHERE id = :id', ['id' => 'app-theme-id']],
+            ['UPDATE theme SET active = 0 WHERE id = :id', ['id' => 'child-theme-id']],
         ], $statements);
         static::assertStringContainsString('Reassigned 2 sales channel(s) from theme "ThemeApp" to the default theme "Storefront"', $output->fetch());
+    }
+
+    public function testDeactivateMissingThemeAppReassignsAndDeactivatesNestedChildThemes(): void
+    {
+        $config = new ProjectConfiguration();
+        $config->extensionManagement->deactivateMissingApps = true;
+
+        $connection = $this->createTransactionalConnection();
+        $connection->method('fetchAllAssociative')->willReturn([['id' => 'theme-app-id', 'name' => 'ThemeApp', 'active' => 1]]);
+        $connection
+            ->method('fetchOne')
+            ->willReturnCallback(static fn (string $sql, array $params): string|false => match ($params['name']) {
+                'ThemeApp' => 'app-theme-id',
+                'Storefront' => 'storefront-theme-id',
+                default => false,
+            });
+
+        // app-theme -> child-a -> grandchild -> great-grandchild, app-theme -> child-b
+        // The great-grandchild also points back to child-a to make sure broken (cyclic) data terminates.
+        $children = [
+            'app-theme-id' => ['child-a-theme-id', 'child-b-theme-id'],
+            'child-a-theme-id' => ['grandchild-theme-id'],
+            'grandchild-theme-id' => ['great-grandchild-theme-id'],
+            'great-grandchild-theme-id' => ['child-a-theme-id'],
+        ];
+        $connection
+            ->method('fetchFirstColumn')
+            ->willReturnCallback(static function (string $sql, array $params) use ($children): array {
+                static::assertSame('SELECT id FROM theme WHERE parent_theme_id = :id', $sql);
+
+                return $children[$params['id']] ?? [];
+            });
+
+        $reassignedThemes = [];
+        $deactivatedThemes = [];
+        $connection
+            ->method('executeStatement')
+            ->willReturnCallback(static function (string $sql, array $params) use (&$reassignedThemes, &$deactivatedThemes): int {
+                if (str_starts_with($sql, 'UPDATE theme_sales_channel')) {
+                    static::assertSame('storefront-theme-id', $params['defaultThemeId']);
+                    $reassignedThemes[] = $params['themeId'];
+
+                    // one sales channel per theme
+                    return 1;
+                }
+
+                if (str_starts_with($sql, 'UPDATE theme SET active = 0')) {
+                    $deactivatedThemes[] = $params['id'];
+                }
+
+                return 1;
+            });
+
+        $output = new BufferedOutput();
+        $appHelper = new AppHelper($this->createAppLoader(), $this->createMock(ProcessHelper::class), $connection, $config, $this->createShopwareState());
+        $appHelper->deactivateMissingApps($output);
+
+        $expected = ['app-theme-id', 'child-a-theme-id', 'child-b-theme-id', 'grandchild-theme-id', 'great-grandchild-theme-id'];
+        static::assertSame($expected, $reassignedThemes);
+        static::assertSame($expected, $deactivatedThemes);
+        static::assertStringContainsString('Reassigned 5 sales channel(s) from theme "ThemeApp" to the default theme "Storefront"', $output->fetch());
     }
 
     public function testDeactivateMissingThemeAppFailsWithoutDefaultTheme(): void

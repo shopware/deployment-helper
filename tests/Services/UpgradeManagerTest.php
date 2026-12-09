@@ -16,6 +16,7 @@ use Shopware\Deployment\Services\Plugin\PluginHelper;
 use Shopware\Deployment\Services\ShopwareState;
 use Shopware\Deployment\Services\TrackingService;
 use Shopware\Deployment\Services\UpgradeManager;
+use Shopware\Deployment\Struct\OneTimeTaskWhen;
 use Shopware\Deployment\Struct\RunConfiguration;
 use Symfony\Component\Console\Output\OutputInterface;
 use Zalas\PHPUnit\Globals\Attribute\Env;
@@ -54,18 +55,34 @@ class UpgradeManagerTest extends TestCase
         $manager->run(new RunConfiguration(), $this->createMock(OutputInterface::class));
     }
 
-    public function testDeactivateMissingAppsRunsBeforeThemeRefresh(): void
+    public function testDeactivateMissingAppsRunsOnceBeforePreUpdateHooks(): void
     {
         $calls = [];
 
         $state = $this->createMock(ShopwareState::class);
         $state->method('isStorefrontInstalled')->willReturn(true);
+        $state->method('getPreviousVersion')->willReturn('6.5.0.0');
+        $state->method('getCurrentVersion')->willReturn('6.6.0.0');
 
         $processHelper = $this->createMock(ProcessHelper::class);
         $processHelper
             ->method('console')
             ->willReturnCallback(static function (array $command) use (&$calls): void {
                 $calls[] = implode(' ', $command);
+            });
+
+        $hookExecutor = $this->createMock(HookExecutor::class);
+        $hookExecutor
+            ->method('execute')
+            ->willReturnCallback(static function (string $hook) use (&$calls): void {
+                $calls[] = 'hook:' . $hook;
+            });
+
+        $oneTimeTasks = $this->createMock(OneTimeTasks::class);
+        $oneTimeTasks
+            ->method('execute')
+            ->willReturnCallback(static function (OutputInterface $output, OneTimeTaskWhen $when) use (&$calls): void {
+                $calls[] = 'one-time-tasks:' . $when->value;
             });
 
         $appHelper = $this->createMock(AppHelper::class);
@@ -81,8 +98,8 @@ class UpgradeManagerTest extends TestCase
             $processHelper,
             $this->createMock(PluginHelper::class),
             $appHelper,
-            $this->createMock(HookExecutor::class),
-            $this->createMock(OneTimeTasks::class),
+            $hookExecutor,
+            $oneTimeTasks,
             new ProjectConfiguration(),
             $this->createMock(AccountService::class),
             $this->createMock(TrackingService::class),
@@ -90,13 +107,16 @@ class UpgradeManagerTest extends TestCase
 
         $manager->run(new RunConfiguration(), $this->createMock(OutputInterface::class));
 
-        $deactivateIndex = array_search('deactivateMissingApps', $calls, true);
-        $themeRefreshIndex = array_search('theme:refresh', $calls, true);
+        static::assertSame('deactivateMissingApps', $calls[0]);
+        static::assertSame('hook:' . HookExecutor::HOOK_PRE_UPDATE, $calls[1]);
+        static::assertCount(1, array_keys($calls, 'deactivateMissingApps', true));
 
-        static::assertIsInt($deactivateIndex);
-        static::assertIsInt($themeRefreshIndex);
-        static::assertLessThan($themeRefreshIndex, $deactivateIndex);
-        static::assertGreaterThan(array_search('plugin:refresh', $calls, true), $deactivateIndex);
+        $deactivateIndex = array_search('deactivateMissingApps', $calls, true);
+        foreach (['one-time-tasks:' . OneTimeTaskWhen::BEFORE->value, 'system:update:finish', 'plugin:refresh', 'theme:refresh'] as $laterCall) {
+            $laterIndex = array_search($laterCall, $calls, true);
+            static::assertIsInt($laterIndex, \sprintf('Expected call "%s" not found', $laterCall));
+            static::assertGreaterThan($deactivateIndex, $laterIndex, \sprintf('deactivateMissingApps must run before "%s"', $laterCall));
+        }
     }
 
     public function testRunDoesNotIndexOpenSearch(): void

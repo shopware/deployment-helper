@@ -33,6 +33,12 @@ class UpgradeManager
     {
         $this->processHelper->setTimeout($configuration->timeout);
 
+        // Must run before the pre-update hooks: project hooks (e.g. database snapshot / staging setup) can trigger
+        // app lifecycle events and theme compiles, which fail while a missing app or its theme is still active or
+        // assigned to a sales channel. It also has to run before theme:refresh, which fails for active apps without source.
+        // Only touches long-standing columns of app/theme/theme_sales_channel, so it is safe before migrations run.
+        $this->appHelper->deactivateMissingApps($output);
+
         $this->hookExecutor->execute(HookExecutor::HOOK_PRE_UPDATE);
 
         // Execute one-time tasks that should run before the update
@@ -84,9 +90,6 @@ class UpgradeManager
         }
 
         $this->processHelper->console(['plugin:refresh']);
-
-        // Must run before theme:refresh, which fails when an active app's source is missing
-        $this->appHelper->deactivateMissingApps($output);
 
         if ($this->state->isStorefrontInstalled()) {
             $this->processHelper->console(['theme:refresh']);
