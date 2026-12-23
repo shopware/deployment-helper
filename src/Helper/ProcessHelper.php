@@ -6,6 +6,7 @@ namespace Shopware\Deployment\Helper;
 
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Process\Exception\InvalidArgumentException;
+use Symfony\Component\Process\Exception\ProcessFailedException;
 use Symfony\Component\Process\PhpSubprocess;
 use Symfony\Component\Process\Process;
 
@@ -211,7 +212,18 @@ class ProcessHelper
 
     public function getPluginList(): string
     {
-        return (new PhpSubprocess(['bin/console', 'plugin:list', '--json'], $this->projectDir))->mustRun()->getOutput();
+        $process = new PhpSubprocess(['bin/console', 'plugin:list', '--format', 'json'], $this->projectDir);
+        $process->run();
+
+        if (!$process->isSuccessful() && str_contains($process->getErrorOutput(), 'The "--format" option does not exist')) {
+            return (new PhpSubprocess(['bin/console', 'plugin:list', '--json'], $this->projectDir))->mustRun()->getOutput();
+        }
+
+        if (!$process->isSuccessful()) {
+            throw new ProcessFailedException($process);
+        }
+
+        return $process->getOutput();
     }
 
     /**
