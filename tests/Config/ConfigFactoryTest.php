@@ -217,6 +217,28 @@ class ConfigFactoryTest extends TestCase
         static::assertContains('FroshTest', $config->extensionManagement->forceUpdates);
     }
 
+    public function testExistingConfigWithUpdateOnReferenceChange(): void
+    {
+        $config = ConfigFactory::create(__DIR__ . '/_fixtures/update-on-reference-change', $this->createMockApplication());
+
+        static::assertTrue($config->extensionManagement->updateOnReferenceChange);
+    }
+
+    public function testUpdateOnReferenceChangeDisabledByDefault(): void
+    {
+        $config = ConfigFactory::create(__DIR__ . '/_fixtures/yml', $this->createMockApplication());
+
+        static::assertTrue($config->extensionManagement->enabled);
+        static::assertFalse($config->extensionManagement->updateOnReferenceChange);
+    }
+
+    public function testLocalOverrideDisablesUpdateOnReferenceChange(): void
+    {
+        $config = ConfigFactory::create(__DIR__ . '/_fixtures/update-on-reference-change-local-disabled', $this->createMockApplication());
+
+        static::assertFalse($config->extensionManagement->updateOnReferenceChange);
+    }
+
     public function testExistingConfigWithExtensionForceUpdatesLegacy(): void
     {
         $deprecated = false;

@@ -261,6 +261,147 @@ class PluginManagementPlannerTest extends TestCase
         self::assertEquals([new UpdatePlugin('TestPlugin', ['--skip-asset-build'])], $commands);
     }
 
+    public function testUpdateWhenReferenceChanged(): void
+    {
+        $commands = $this->planner($this->referenceTrackingConfiguration())->planUpdate(
+            $this->collection([$this->getPlugin()], references: ['TestPlugin' => 'new-commit']),
+            [],
+            ['TestPlugin' => 'old-commit'],
+        );
+
+        self::assertEquals([new UpdatePlugin('TestPlugin')], $commands);
+    }
+
+    public function testNoUpdateWhenReferenceUnchanged(): void
+    {
+        $commands = $this->planner($this->referenceTrackingConfiguration())->planUpdate(
+            $this->collection([$this->getPlugin()], references: ['TestPlugin' => 'same-commit']),
+            [],
+            ['TestPlugin' => 'same-commit'],
+        );
+
+        self::assertSame([], $commands);
+    }
+
+    public function testUpdateWhenNoReferenceWasDeployedBefore(): void
+    {
+        $commands = $this->planner($this->referenceTrackingConfiguration())->planUpdate(
+            $this->collection([$this->getPlugin()], references: ['TestPlugin' => 'new-commit']),
+            [],
+            [],
+        );
+
+        self::assertEquals([new UpdatePlugin('TestPlugin')], $commands);
+    }
+
+    public function testNoUpdateWhenPluginHasNoLockedReference(): void
+    {
+        $commands = $this->planner($this->referenceTrackingConfiguration())->planUpdate(
+            $this->collection([$this->getPlugin()]),
+            [],
+            ['TestPlugin' => 'old-commit'],
+        );
+
+        self::assertSame([], $commands);
+    }
+
+    public function testNoUpdateOnChangedReferenceWhenOptionDisabled(): void
+    {
+        $commands = $this->planner()->planUpdate(
+            $this->collection([$this->getPlugin()], references: ['TestPlugin' => 'new-commit']),
+            [],
+            ['TestPlugin' => 'old-commit'],
+        );
+
+        self::assertSame([], $commands);
+    }
+
+    public function testNoUpdateOnChangedReferenceForIgnoredPlugin(): void
+    {
+        $configuration = $this->referenceTrackingConfiguration();
+        $configuration->extensionManagement->overrides['TestPlugin'] = ['state' => ProjectExtensionManagement::LIFECYCLE_STATE_IGNORE];
+
+        $commands = $this->planner($configuration)->planUpdate(
+            $this->collection([$this->getPlugin()], references: ['TestPlugin' => 'new-commit']),
+            [],
+            ['TestPlugin' => 'old-commit'],
+        );
+
+        self::assertSame([], $commands);
+    }
+
+    public function testSingleUpdateWhenVersionAndReferenceChanged(): void
+    {
+        $commands = $this->planner($this->referenceTrackingConfiguration())->planUpdate(
+            $this->collection([$this->getPlugin(upgradeVersion: '1.0.1')], references: ['TestPlugin' => 'new-commit']),
+            [],
+            ['TestPlugin' => 'old-commit'],
+        );
+
+        self::assertEquals([new UpdatePlugin('TestPlugin')], $commands);
+    }
+
+    public function testUpdateOnVersionChangeWhenReferenceUnchanged(): void
+    {
+        $commands = $this->planner($this->referenceTrackingConfiguration())->planUpdate(
+            $this->collection([$this->getPlugin(upgradeVersion: '1.0.1')], references: ['TestPlugin' => 'same-commit']),
+            [],
+            ['TestPlugin' => 'same-commit'],
+        );
+
+        self::assertEquals([new UpdatePlugin('TestPlugin')], $commands);
+    }
+
+    public function testUpdateOnVersionChangeWhenPluginHasNoLockedReference(): void
+    {
+        $commands = $this->planner($this->referenceTrackingConfiguration())->planUpdate(
+            $this->collection([$this->getPlugin(upgradeVersion: '1.0.1')]),
+            [],
+            ['TestPlugin' => 'old-commit'],
+        );
+
+        self::assertEquals([new UpdatePlugin('TestPlugin')], $commands);
+    }
+
+    public function testUpdateOnlyPluginsWithChangedReferenceInLoadedOrder(): void
+    {
+        $commands = $this->planner($this->referenceTrackingConfiguration())->planUpdate(
+            $this->collection(
+                [$this->getPlugin(name: 'ChangedA'), $this->getPlugin(name: 'Unchanged'), $this->getPlugin(name: 'ChangedB')],
+                references: ['ChangedA' => 'new-a', 'Unchanged' => 'same', 'ChangedB' => 'new-b'],
+            ),
+            [],
+            ['ChangedA' => 'old-a', 'Unchanged' => 'same', 'ChangedB' => 'old-b'],
+        );
+
+        self::assertEquals([new UpdatePlugin('ChangedA'), new UpdatePlugin('ChangedB')], $commands);
+    }
+
+    public function testSingleUpdateWhenForcedAndReferenceChanged(): void
+    {
+        $configuration = $this->referenceTrackingConfiguration();
+        $configuration->extensionManagement->forceUpdates = ['TestPlugin'];
+
+        $commands = $this->planner($configuration)->planUpdate(
+            $this->collection([$this->getPlugin()], references: ['TestPlugin' => 'new-commit']),
+            [],
+            ['TestPlugin' => 'old-commit'],
+        );
+
+        self::assertEquals([new UpdatePlugin('TestPlugin')], $commands);
+    }
+
+    public function testReferenceChangeKeepsAdditionalParameters(): void
+    {
+        $commands = $this->planner($this->referenceTrackingConfiguration())->planUpdate(
+            $this->collection([$this->getPlugin()], references: ['TestPlugin' => 'new-commit']),
+            ['--skip-asset-build'],
+            ['TestPlugin' => 'old-commit'],
+        );
+
+        self::assertEquals([new UpdatePlugin('TestPlugin', ['--skip-asset-build'])], $commands);
+    }
+
     public function testInactive(): void
     {
         $configuration = new ProjectConfiguration();
@@ -341,11 +482,20 @@ class PluginManagementPlannerTest extends TestCase
         return new PluginManagementPlanner($configuration ?? new ProjectConfiguration());
     }
 
+    private function referenceTrackingConfiguration(): ProjectConfiguration
+    {
+        $configuration = new ProjectConfiguration();
+        $configuration->extensionManagement->updateOnReferenceChange = true;
+
+        return $configuration;
+    }
+
     /**
      * @param list<array{name: string, composerName: string, path: string, installedAt: string|null, version: string, upgradeVersion: string|null, active: bool}> $plugins
      * @param list<string>                                                                                                                                        $pluginNamesWithDependencies
+     * @param array<string, string>                                                                                                                               $references
      */
-    private function collection(array $plugins, array $pluginNamesWithDependencies = []): PluginCollection
+    private function collection(array $plugins, array $pluginNamesWithDependencies = [], array $references = []): PluginCollection
     {
         $pluginsByName = [];
         $pluginsWithDependencies = [];
@@ -358,7 +508,7 @@ class PluginManagementPlannerTest extends TestCase
             }
         }
 
-        return new PluginCollection($pluginsByName, $pluginsWithDependencies);
+        return new PluginCollection($pluginsByName, $pluginsWithDependencies, $references);
     }
 
     /**

@@ -36,6 +36,7 @@ class PluginLoader
     {
         $projectLockPath = Path::join($this->projectDir, 'composer.lock');
         $projectAliases = [];
+        $lockedReferences = [];
 
         if (is_file($projectLockPath)) {
             $lockData = json_decode((string) file_get_contents($projectLockPath), true, flags: \JSON_THROW_ON_ERROR);
@@ -45,6 +46,12 @@ class PluginLoader
                     foreach ($package['replace'] as $replace => $_) {
                         $projectAliases[$replace] = $package['name'];
                     }
+                }
+
+                $reference = self::lockedReference($package);
+
+                if ($reference !== null) {
+                    $lockedReferences[$package['name']] = $reference;
                 }
             }
         }
@@ -63,11 +70,16 @@ class PluginLoader
         $byName = [];
         $nodes = [];
         $pluginsWithDependencies = [];
+        $references = [];
 
         foreach ($data as $item) {
             $byName[$item['name']] = $item;
             $nodes[$item['composerName']] = new DependencyNode($item['name'], $item['name']);
             $graph->addNode($nodes[$item['composerName']]);
+
+            if (isset($lockedReferences[$item['composerName']])) {
+                $references[$item['name']] = $lockedReferences[$item['composerName']];
+            }
         }
 
         foreach ($data as $item) {
@@ -97,6 +109,29 @@ class PluginLoader
             $formatted[$name] = $byName[$name];
         }
 
-        return new PluginCollection($formatted, $pluginsWithDependencies);
+        return new PluginCollection($formatted, $pluginsWithDependencies, $references);
+    }
+
+    /**
+     * Composer records VCS installs with a source reference (the commit) and path repository
+     * installs with a dist reference only.
+     *
+     * @param array<string, mixed> $package
+     */
+    private static function lockedReference(array $package): ?string
+    {
+        $sourceReference = $package['source']['reference'] ?? null;
+
+        if (\is_string($sourceReference) && $sourceReference !== '') {
+            return $sourceReference;
+        }
+
+        $distReference = $package['dist']['reference'] ?? null;
+
+        if (\is_string($distReference) && $distReference !== '') {
+            return $distReference;
+        }
+
+        return null;
     }
 }

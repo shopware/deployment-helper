@@ -1,0 +1,3 @@
+deployment:
+    extension-management:
+        update-on-reference-change: false

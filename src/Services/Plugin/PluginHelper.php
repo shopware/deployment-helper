@@ -6,6 +6,7 @@ namespace Shopware\Deployment\Services\Plugin;
 
 use Shopware\Deployment\Helper\ProcessHelper;
 use Shopware\Deployment\Struct\Command\ConsoleCommand;
+use Shopware\Deployment\Struct\Command\InstallPlugins;
 use Symfony\Component\Console\Output\OutputInterface;
 
 class PluginHelper
@@ -14,17 +15,25 @@ class PluginHelper
         private readonly PluginLoader $pluginLoader,
         private readonly ProcessHelper $processHelper,
         private readonly PluginManagementPlanner $planner,
+        private readonly DeployedPluginReferences $deployedPluginReferences,
     ) {
     }
 
     public function installPlugins(OutputInterface $output, bool $skipAssetsInstall = false): void
     {
-        $this->execute($this->planner->planInstall($this->pluginLoader->load($output), $this->additionalParameters($skipAssetsInstall)));
+        $plugins = $this->pluginLoader->load($output);
+        $commands = $this->planner->planInstall($plugins, $this->additionalParameters($skipAssetsInstall));
+
+        $this->execute($commands);
+        $this->deployedPluginReferences->rememberInstalled($plugins, $this->installedPluginNames($commands));
     }
 
     public function updatePlugins(OutputInterface $output, bool $skipAssetsInstall = false): void
     {
-        $this->execute($this->planner->planUpdate($this->pluginLoader->load($output), $this->additionalParameters($skipAssetsInstall)));
+        $plugins = $this->pluginLoader->load($output);
+
+        $this->execute($this->planner->planUpdate($plugins, $this->additionalParameters($skipAssetsInstall), $this->deployedPluginReferences->load($output, $plugins)));
+        $this->deployedPluginReferences->rememberDeployed($plugins);
     }
 
     public function deactivatePlugins(OutputInterface $output, bool $skipAssetsInstall = false): void
@@ -43,6 +52,24 @@ class PluginHelper
     private function additionalParameters(bool $skipAssetsInstall): array
     {
         return $skipAssetsInstall ? ['--skip-asset-build'] : [];
+    }
+
+    /**
+     * @param list<ConsoleCommand> $commands
+     *
+     * @return list<string>
+     */
+    private function installedPluginNames(array $commands): array
+    {
+        $installedPluginNames = [];
+
+        foreach ($commands as $command) {
+            if ($command instanceof InstallPlugins) {
+                array_push($installedPluginNames, ...$command->names);
+            }
+        }
+
+        return $installedPluginNames;
     }
 
     /**
