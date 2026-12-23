@@ -178,7 +178,7 @@ The GitHub integration workflow covers three important scenarios:
 
 Treat these flows as compatibility contracts. Changes to command execution, database setup, plugin lifecycle, update ordering, Composer operations, or retry behavior should be checked against all relevant scenarios.
 
-Integration CI currently runs its Shopware scenarios on PHP 8.3 with MySQL and verifies that the storefront is reachable and that a plugin installation survives the deployment flow.
+Integration CI currently runs its Shopware scenarios on PHP 8.3 with MariaDB 11 and verifies that the storefront is reachable and that a plugin installation survives the deployment flow.
 
 ## Telemetry and privacy
 

@@ -22,6 +22,20 @@ jobs:
   installation:
     name: Install a Shopware Shop
     runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: '1'
+          MARIADB_ROOT_HOST: '%'
+        ports:
+          - 3306:3306
+        options: >-
+          --tmpfs /var/lib/mysql:rw,size=1g
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
     steps:
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -31,14 +45,6 @@ jobs:
 
       - name: Install shopware-cli
         uses: shopware/shopware-cli-action@v3
-
-      - name: Start Default MySQL
-        run: |
-          sudo mv /var/lib/mysql /var/lib/mysql-old
-          sudo mkdir /var/lib/mysql
-          sudo mount -t tmpfs tmpfs /var/lib/mysql -o size=1G
-          sudo -u mysql mysqld --datadir=/var/lib/mysql --default-time-zone=SYSTEM --initialize-insecure
-          sudo systemctl start mysql
 
       - name: Create new Shopware Project
         run: shopware-cli project create . latest --no-interaction --no-audit
@@ -74,6 +80,20 @@ jobs:
     runs-on: ubuntu-latest
     env:
       SHOPWARE_DEPLOYMENT_FORCE_REINSTALL: 1
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: '1'
+          MARIADB_ROOT_HOST: '%'
+        ports:
+          - 3306:3306
+        options: >-
+          --tmpfs /var/lib/mysql:rw,size=1g
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
     steps:
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -83,14 +103,6 @@ jobs:
 
       - name: Install shopware-cli
         uses: shopware/shopware-cli-action@v3
-
-      - name: Start Default MySQL
-        run: |
-          sudo mv /var/lib/mysql /var/lib/mysql-old
-          sudo mkdir /var/lib/mysql
-          sudo mount -t tmpfs tmpfs /var/lib/mysql -o size=1G
-          sudo -u mysql mysqld --datadir=/var/lib/mysql --default-time-zone=SYSTEM --initialize-insecure
-          sudo systemctl start mysql
 
       - name: Create new Shopware Project
         run: shopware-cli project create . latest --no-interaction --no-audit
@@ -130,20 +142,26 @@ jobs:
   update:
     name: Update from 6.5
     runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: '1'
+          MARIADB_ROOT_HOST: '%'
+        ports:
+          - 3306:3306
+        options: >-
+          --tmpfs /var/lib/mysql:rw,size=1g
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
     steps:
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
           tools: symfony-cli
-
-      - name: Start Default MySQL
-        run: |
-          sudo mv /var/lib/mysql /var/lib/mysql-old
-          sudo mkdir /var/lib/mysql
-          sudo mount -t tmpfs tmpfs /var/lib/mysql -o size=1G
-          sudo -u mysql mysqld --datadir=/var/lib/mysql --default-time-zone=SYSTEM --initialize-insecure
-          sudo systemctl start mysql
 
       - name: Install shopware-cli
         uses: shopware/shopware-cli-action@v3
@@ -182,7 +200,10 @@ jobs:
         run: curl -q --fail http://localhost:8000
 
       - name: Update to latest version
-        run: composer require "shopware/core:*" "shopware/storefront:*" "shopware/elasticsearch:*" "shopware/administration:*" "swag/paypal:*"  -W --no-interaction --no-scripts --no-audit
+        run: |
+          composer require 'shopware/core:>=6.6' --no-update --no-interaction
+          # Plugins added by shopware-cli can also require a specific Shopware series.
+          composer update --no-interaction --no-scripts --no-audit
 
       - name: Update recipes
         run: yes | composer recipes:install --force --reset
