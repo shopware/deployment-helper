@@ -8,11 +8,109 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use Shopware\Deployment\Helper\ProcessHelper;
 use Shopware\Deployment\Tests\TestUtil\BufferedConsoleOutput;
+use Symfony\Component\Process\Exception\ProcessFailedException;
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
 
 #[CoversClass(ProcessHelper::class)]
 class ProcessHelperTest extends TestCase
 {
+    public function testGetPluginListUsesFormatJson(): void
+    {
+        $projectDir = $this->makeFakeProjectDir(<<<'PHP'
+            if (array_slice($argv, 1) !== ['plugin:list', '--format', 'json']) {
+                fwrite(STDERR, "unexpected arguments\n");
+                exit(1);
+            }
+            echo '[{"name":"modern"}]';
+            PHP);
+
+        try {
+            $helper = new ProcessHelper($projectDir);
+
+            static::assertSame('[{"name":"modern"}]', $helper->getPluginList());
+        } finally {
+            $this->removeDirectory($projectDir);
+        }
+    }
+
+    public function testGetPluginListFallsBackWhenFormatIsNotAvailable(): void
+    {
+        $projectDir = $this->makeFakeProjectDir(<<<'PHP'
+            if (array_slice($argv, 1) === ['plugin:list', '--format', 'json']) {
+                file_put_contents(__DIR__ . '/../format-attempted', '');
+                fwrite(STDERR, 'The "--format" option does not exist.');
+                exit(1);
+            }
+            if (array_slice($argv, 1) !== ['plugin:list', '--json'] || !file_exists(__DIR__ . '/../format-attempted')) {
+                fwrite(STDERR, "unexpected arguments\n");
+                exit(1);
+            }
+            echo '[{"name":"legacy"}]';
+            PHP);
+
+        try {
+            $helper = new ProcessHelper($projectDir);
+
+            static::assertSame('[{"name":"legacy"}]', $helper->getPluginList());
+        } finally {
+            $this->removeDirectory($projectDir);
+        }
+    }
+
+    public function testGetPluginListPreservesUnrelatedFailure(): void
+    {
+        $projectDir = $this->makeFakeProjectDir(<<<'PHP'
+            if (in_array('--json', $argv, true)) {
+                echo 'unexpected fallback';
+                exit(0);
+            }
+            fwrite(STDERR, 'database unavailable');
+            exit(7);
+            PHP);
+
+        try {
+            $helper = new ProcessHelper($projectDir);
+
+            try {
+                $helper->getPluginList();
+                static::fail('expected ProcessFailedException');
+            } catch (ProcessFailedException $e) {
+                static::assertSame(7, $e->getProcess()->getExitCode());
+                static::assertSame('database unavailable', $e->getProcess()->getErrorOutput());
+                static::assertStringContainsString("'--format' 'json'", $e->getProcess()->getCommandLine());
+            }
+        } finally {
+            $this->removeDirectory($projectDir);
+        }
+    }
+
+    public function testGetPluginListPreservesFallbackFailure(): void
+    {
+        $projectDir = $this->makeFakeProjectDir(<<<'PHP'
+            if (in_array('--format', $argv, true)) {
+                fwrite(STDERR, 'The "--format" option does not exist.');
+                exit(1);
+            }
+            fwrite(STDERR, 'legacy command failed');
+            exit(9);
+            PHP);
+
+        try {
+            $helper = new ProcessHelper($projectDir);
+
+            try {
+                $helper->getPluginList();
+                static::fail('expected ProcessFailedException');
+            } catch (ProcessFailedException $e) {
+                static::assertSame(9, $e->getProcess()->getExitCode());
+                static::assertSame('legacy command failed', $e->getProcess()->getErrorOutput());
+                static::assertStringContainsString("'--json'", $e->getProcess()->getCommandLine());
+            }
+        } finally {
+            $this->removeDirectory($projectDir);
+        }
+    }
+
     public function testOutputIsBuffered(): void
     {
         $output = new BufferedConsoleOutput();
